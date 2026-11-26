@@ -154,6 +154,11 @@ discover:
 - **No tagged release yet.** Docker images and prebuilt binaries publish automatically once a
   version is tagged — see [Install](#install) and [Releases](https://github.com/Laaaaksh/seatkey/releases).
   Until then, building from source is the only way to run it.
+- **Rate limiting is best-effort.** The public API and login are throttled with an in-memory
+  per-client token bucket, which raises the bar but is not a WAF: put a reverse proxy or rate
+  limiter in front for serious deployments.
+- **Admin changes need the form's CSRF token.** Every state-changing dashboard form carries it;
+  changing the admin password logs out every session on purpose.
 - **Offline activation tokens can't be revoked.** Once issued, a signed offline activation file
   verifies forever (or until the license's own expiry) — there's no server round-trip to check
   against by design. See [SECURITY.md](SECURITY.md) for why this is inherent to the feature, not

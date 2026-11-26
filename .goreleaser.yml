@@ -10,7 +10,7 @@ builds:
   - id: seatkeyd
     main: ./cmd/seatkeyd
     binary: seatkeyd
-    goos: [linux, darwin]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     env:
       - CGO_ENABLED=0
@@ -20,7 +20,7 @@ builds:
   - id: democli
     main: ./cmd/democli
     binary: democli
-    goos: [linux, darwin]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     env:
       - CGO_ENABLED=0

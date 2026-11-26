@@ -94,14 +94,10 @@ func (s *Service) activate(key, deviceID, deviceName string, offline bool) (skcr
 	dev, err := s.store.GetActiveDevice(lic.ID, deviceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		count, cerr := s.store.ActiveDeviceCount(lic.ID)
-		if cerr != nil {
-			return skcrypto.Envelope{}, cerr
-		}
-		if count >= lic.MaxDevices {
-			return skcrypto.Envelope{}, ErrDeviceLimit
-		}
-		if dev, err = s.store.ActivateDevice(lic.ID, deviceID, deviceName); err != nil {
+		if dev, err = s.store.ActivateDeviceIfSeat(lic.ID, lic.MaxDevices, deviceID, deviceName); err != nil {
+			if errors.Is(err, store.ErrSeatLimit) {
+				return skcrypto.Envelope{}, ErrDeviceLimit
+			}
 			return skcrypto.Envelope{}, err
 		}
 		s.notify("activation", lic, dev)

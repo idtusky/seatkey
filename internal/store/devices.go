@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// ErrSeatLimit is returned when activating a new device would exceed the
+// license's seat limit.
+var ErrSeatLimit = errors.New("seat limit reached")
+
 // ActiveDeviceCount returns how many devices currently hold a seat on licenseID.
 func (s *Store) ActiveDeviceCount(licenseID string) (int, error) {
 	var n int
@@ -56,6 +60,64 @@ func (s *Store) ActivateDevice(licenseID, deviceID, deviceName string) (Device, 
 		RETURNING id
 	`, d.LicenseID, d.DeviceID, d.DeviceName, d.ActivatedAt, d.LastSeenAt).Scan(&d.ID)
 	return d, err
+}
+
+// ActivateDeviceIfSeat atomically activates deviceID on licenseID while
+// enforcing maxDevices: the active-seat count and the device insert run in
+// one transaction, so concurrent activations cannot oversell the limit.
+// Reactivating a device that already holds a seat is idempotent and does not
+// consume a new seat. It returns ErrSeatLimit when the limit is reached.
+func (s *Store) ActivateDeviceIfSeat(licenseID string, maxDevices int, deviceID, deviceName string) (Device, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Device{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// An already-active device holds a seat already: activating it again
+	// must not trip the limit (and must not fail when the limit is full).
+	var one int
+	qerr := tx.QueryRow(`SELECT 1 FROM devices WHERE license_id = ? AND device_id = ? AND deactivated_at IS NULL`, licenseID, deviceID).Scan(&one)
+	switch {
+	case qerr == nil:
+		// already active
+	case errors.Is(qerr, sql.ErrNoRows):
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM devices WHERE license_id = ? AND deactivated_at IS NULL`, licenseID).Scan(&n); err != nil {
+			return Device{}, err
+		}
+		if n >= maxDevices {
+			return Device{}, ErrSeatLimit
+		}
+	default:
+		return Device{}, qerr
+	}
+
+	now := time.Now().UTC()
+	d := Device{
+		LicenseID:   licenseID,
+		DeviceID:    deviceID,
+		DeviceName:  deviceName,
+		ActivatedAt: now,
+		LastSeenAt:  now,
+	}
+	err = tx.QueryRow(`
+		INSERT INTO devices (license_id, device_id, device_name, activated_at, last_seen_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(license_id, device_id) DO UPDATE SET
+			device_name = excluded.device_name,
+			activated_at = excluded.activated_at,
+			last_seen_at = excluded.last_seen_at,
+			deactivated_at = NULL
+		RETURNING id
+	`, licenseID, deviceID, deviceName, now, now).Scan(&d.ID)
+	if err != nil {
+		return Device{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Device{}, err
+	}
+	return d, nil
 }
 
 // TouchDevice updates a device's last-seen timestamp.

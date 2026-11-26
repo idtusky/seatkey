@@ -63,3 +63,17 @@ func (s *Store) DeleteSession(token string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token = ?`, token)
 	return err
 }
+
+// DeleteAllSessions removes every session, e.g. after a password change so
+// every client is forced to sign in again with the new password.
+func (s *Store) DeleteAllSessions() error {
+	_, err := s.db.Exec(`DELETE FROM sessions`)
+	return err
+}
+
+// PruneExpiredSessions deletes sessions whose expiry has passed. Callers run
+// it on login and setup so abandoned sessions don't accumulate forever.
+func (s *Store) PruneExpiredSessions() error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, time.Now().UTC())
+	return err
+}

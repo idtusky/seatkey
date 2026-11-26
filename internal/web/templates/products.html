@@ -4,6 +4,7 @@
 <div class="card">
   <h2>New product</h2>
   <form method="post" action="/products">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <label for="name">Product name</label>
     <input type="text" id="name" name="name" placeholder="e.g. Acme CLI" required autofocus>
     <p style="margin-top:1rem"><button type="submit">Create product</button></p>

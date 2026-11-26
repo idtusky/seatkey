@@ -50,3 +50,8 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error {
 	return s.db.Close()
 }
+
+// Ping verifies the database connection is alive, for health checks.
+func (s *Store) Ping() error {
+	return s.db.Ping()
+}

@@ -307,6 +307,9 @@ func cmdRun(home string, args []string) error {
 	if err := crypto.Verify(pubKey, st.Envelope, &tok); err != nil {
 		return fmt.Errorf("license signature invalid, refusing to run: %w", err)
 	}
+	if st.DeviceID != "" && tok.DeviceID != st.DeviceID {
+		return fmt.Errorf("license was issued for device %q, but the local cache belongs to device %q", tok.DeviceID, st.DeviceID)
+	}
 	if time.Now().After(tok.ValidUntil) {
 		kind := "cached grace period"
 		if tok.Offline {

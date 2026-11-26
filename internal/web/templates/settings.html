@@ -20,6 +20,7 @@
     URL blank to disable.
   </p>
   <form method="post" action="/settings/webhook">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <label for="webhook_url">Webhook URL</label>
     <input type="url" id="webhook_url" name="webhook_url" value="{{.WebhookURL}}" placeholder="https://example.com/hooks/seatkey">
     <label for="webhook_secret">Webhook secret</label>
@@ -31,6 +32,7 @@
 <div class="card">
   <h2>Change admin password</h2>
   <form method="post" action="/settings/password">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <label for="current_password">Current password</label>
     <input type="password" id="current_password" name="current_password" required>
     <label for="new_password">New password</label>

@@ -111,6 +111,32 @@ func TestActivateRejectsBeyondSeatLimit(t *testing.T) {
 	}
 }
 
+// TestConcurrentActivateDoesNotOversell is the regression test for the
+// count-then-insert race: many devices activating a 2-seat license at once
+// must leave exactly two seats taken, never more.
+func TestConcurrentActivateDoesNotOversell(t *testing.T) {
+	svc, _, lic := newTestService(t)
+
+	const goroutines = 24
+	errs := make(chan error, goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func(i int) {
+			_, err := svc.Activate(lic.Key, "device-concurrent-"+string(rune('a'+i)), "Concurrent machine")
+			errs <- err
+		}(i)
+	}
+
+	ok := 0
+	for i := 0; i < goroutines; i++ {
+		if err := <-errs; err == nil {
+			ok++
+		}
+	}
+	if ok != 2 {
+		t.Fatalf("%d activations succeeded on a 2-seat license, want exactly 2", ok)
+	}
+}
+
 func TestActivateUnknownKeyFails(t *testing.T) {
 	svc, _, _ := newTestService(t)
 	if _, err := svc.Activate("SEAT-0000-0000-0000-0000", "device-1", ""); !errors.Is(err, ErrNotFound) {
