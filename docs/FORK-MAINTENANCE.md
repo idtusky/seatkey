@@ -40,18 +40,37 @@ git push origin master
 
 ## 发布（tag → goreleaser）
 
-打 tag 前检查（都可以用 `make` 和 CI 兜底，但先自查）：
+打 tag 前检查——**先等 master 上的 CI 全绿再打 tag**（fork 本机没装 golangci，
+CI 的 Lint job 是唯一的 lint 检查；打 tag 后才发现 lint 挂只能取消 release、重建 tag，
+白白跑一遍构建）：
 
-- [ ] `.goreleaser.yml` 的 `release.github.owner` 是 `idtusky`（不是 `Laaaaksh`，否则发布会推到上游失败）。
+- [ ] master 的 CI（Lint + Test + Docker build）已 success。
+- [ ] `.goreleaser.yml` 的 `release.github.owner` 是 `idtusky`（不是 `Laaaaksh`，否则发布会推到上游）。
+- [ ] `.github/workflows/release.yml` 的 Docker tags 镜像名也是 `ghcr.io/idtusky/seatkey`
+      （容易漏：goreleaser 和 README 都改了，workflow 里还有一处 —— v0.2.0 就踩过）。
+- [ ] CHANGELOG 有对应版本段，标题用**无 v 前缀**的 `## [0.2.0] - 日期`。
+      `scripts/release_notes.sh` 按 `## [0.X.Y]` 提取（v 已被调用方剥掉）；写成
+      `## [v0.2.0]` 会静默 fallback 到 [Unreleased]，发布出 “Nothing yet.” 的空 notes —— v0.2.0 踩过。
 - [ ] 上游没有同名 tag（`git ls-remote --tags upstream | grep vX.Y.Z`）；撞了就换版本号，不要覆盖。
 - [ ] README 的镜像/链接指向 `idtusky`（badge、Releases、Dockerfile 镜像名）。
-- [ ] 版本号在 `cmd/seatkeyd` 的 `version` 变量里对齐。
+- [ ] 版本号在 `cmd/seatkeyd` 的 `version` 变量里对齐（发布时被 ldflags 覆盖，仅兜底显示）。
 
 发布流程：
 
 ```bash
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0   # tag 触发 release.yml
 ```
+
+发布后检查：
+
+- [ ] Release notes 非空：`gh release view v0.2.0 --repo idtusky/seatkey --json body`
+      不应是 “Nothing yet.”。若是，修 CHANGELOG 标题后用
+      `gh release edit v0.2.0 --repo idtusky/seatkey --notes-file <(scripts/release_notes.sh 生成的临时文件)`
+      修补，不必重跑构建。
+- [ ] Docker 镜像可匿名拉取：`docker pull ghcr.io/idtusky/seatkey:v0.2.0`。GHCR 包默认私有，
+      若组织 Packages 页的 seatkey 包还没设为 Public，需手动改一次（后续发布沿用）。
+- [ ] 首次在 fork 发版前，确认仓库 Settings → Actions 已启用（否则 push/tag 不触发任何 run，
+      `gh api repos/idtusky/seatkey/actions/runs` 一直为 0 —— 排查过）。
 
 ## 回馈上游
 
