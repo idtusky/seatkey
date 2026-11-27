@@ -30,6 +30,11 @@ func newFlashStore() *flashStore {
 func (f *flashStore) set(key, value string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Bound the map when it grows past maxFlashItems: drop expired flashes
+	// before adding the new one (no goroutine, like the rate limiter).
+	if len(f.items) >= maxFlashItems {
+		f.pruneLocked(time.Now())
+	}
 	f.items[key] = flashItem{value: value, seen: time.Now()}
 }
 
