@@ -49,12 +49,15 @@ admin dashboard with a password-based session. Things worth reporting:
 
 ## What's out of scope
 
-- **Offline activation cannot be remotely revoked.** Once a signed offline
-  activation file is issued, it verifies against the server's public key
-  forever (or until the license's own expiry), because by design there is no
-  server round-trip to check against. This is documented, inherent behavior
-  of the offline-activation feature, not a vulnerability — see
-  `internal/license/service.go`'s `offlineHorizon` comment.
+- **Offline activations are revocable only through the signed revocation list.**
+  A signed offline activation file verifies against the server's public key until the
+  earlier of its own validity window (default 365 days, configurable via the
+  `offline_token_days` setting) and the license's expiry. Revoking one works through the
+  signed revocation list: the server records the revocation, and the client refuses to run
+  once a list with a newer `generated_at` reaches it (over the network, or copied by hand to
+  an air-gapped machine). This is *policy*, not cryptography: a machine that is never given
+  a newer list will keep running until its activation window expires. That boundary is
+  inherent to offline licensing, not a vulnerability.
 - A vendor's own webhook receiver validating (or failing to validate) the
   `X-Seatkey-Signature` header is that receiver's responsibility, not
   Seatkey's.

@@ -141,8 +141,33 @@ func (s *Server) handleAPIDeactivate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAPIPubkey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=3600")
 	writeJSON(w, http.StatusOK, map[string]string{
 		"public_key": crypto.EncodePublicKey(s.licenses.PublicKey()),
 		"algorithm":  "ed25519",
 	})
+}
+
+// handleAPIRevocations serves the signed revocation list so online clients
+// can pull it on startup (short-lived cache; the content changes whenever an
+// admin revokes something).
+func (s *Server) handleAPIRevocations(w http.ResponseWriter, r *http.Request) {
+	if err := s.writeRevocationList(w, false); err != nil {
+		s.serverError(w, err)
+	}
+}
+
+// writeRevocationList writes the current signed revocation envelope.
+// download toggles an attachment disposition for the admin's copy.
+func (s *Server) writeRevocationList(w http.ResponseWriter, download bool) error {
+	env, err := s.licenses.IssueRevocationList()
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	if download {
+		w.Header().Set("Content-Disposition", `attachment; filename="revocations.json"`)
+	}
+	return json.NewEncoder(w).Encode(env)
 }

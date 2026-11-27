@@ -24,6 +24,10 @@
 
 <div class="card">
   <h2>Activated devices</h2>
+  <p class="muted">
+    Freeing a seat also revokes the device's existing offline activation (the revocation list the
+    client checks must reach it for that to take effect). The device can activate again online.
+  </p>
   {{if .Devices}}
   <table>
     <thead><tr><th>Device ID</th><th>Name</th><th>Activated</th><th>Last seen</th><th>Status</th><th></th></tr></thead>

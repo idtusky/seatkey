@@ -260,3 +260,67 @@ func TestAdminAndSessionLifecycle(t *testing.T) {
 		t.Fatal("session still valid after DeleteSession")
 	}
 }
+
+func TestRevocationsAreRecordedAndIdempotent(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProduct("Acme CLI")
+	lic, err := s.CreateLicense(CreateLicenseParams{ProductID: p.ID, CustomerName: "Ada", MaxDevices: 2})
+	if err != nil {
+		t.Fatalf("CreateLicense: %v", err)
+	}
+
+	if _, err := s.ActivateDeviceIfSeat(lic.ID, 2, "device-1", "Laptop"); err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if err := s.DeactivateDevice(lic.ID, "device-1"); err != nil {
+		t.Fatalf("DeactivateDevice: %v", err)
+	}
+
+	revs, err := s.ListRevocations()
+	if err != nil {
+		t.Fatalf("ListRevocations: %v", err)
+	}
+	if len(revs) != 1 {
+		t.Fatalf("expected 1 revocation after freeing a seat, got %d: %+v", len(revs), revs)
+	}
+	r := revs[0]
+	if r.LicenseKey != lic.Key || r.DeviceID != "device-1" || r.Reason != "seat_freed" {
+		t.Fatalf("unexpected revocation: %+v", r)
+	}
+	if r.RevokedAt.IsZero() {
+		t.Fatal("revocation must carry a timestamp")
+	}
+
+	// Deactivating again (already freed) errors; re-revoking explicitly must
+	// stay idempotent and keep the first timestamp.
+	if err := s.AddRevocation(lic.Key, "device-1", "seat_freed"); err != nil {
+		t.Fatalf("AddRevocation: %v", err)
+	}
+	revs, _ = s.ListRevocations()
+	if len(revs) != 1 {
+		t.Fatalf("re-revoking must not duplicate the entry, got %d", len(revs))
+	}
+	if !revs[0].RevokedAt.Equal(r.RevokedAt) {
+		t.Fatal("re-revoking must keep the first timestamp")
+	}
+}
+
+func TestRevokeLicenseRecordsWholeLicenseRevocation(t *testing.T) {
+	s := newTestStore(t)
+	p, _ := s.CreateProduct("Acme CLI")
+	lic, _ := s.CreateLicense(CreateLicenseParams{ProductID: p.ID, CustomerName: "Ada", MaxDevices: 2})
+
+	if err := s.RevokeLicense(lic.ID); err != nil {
+		t.Fatalf("RevokeLicense: %v", err)
+	}
+	revs, err := s.ListRevocations()
+	if err != nil {
+		t.Fatalf("ListRevocations: %v", err)
+	}
+	if len(revs) != 1 || revs[0].DeviceID != "*" || revs[0].Reason != "license_revoked" {
+		t.Fatalf("expected one whole-license revocation, got %+v", revs)
+	}
+	if revs[0].LicenseKey != lic.Key {
+		t.Fatalf("revocation license key = %q, want %q", revs[0].LicenseKey, lic.Key)
+	}
+}

@@ -117,6 +117,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/validate", s.limited(s.apiLimiter, s.handleAPIValidate))
 	s.mux.HandleFunc("POST /v1/deactivate", s.limited(s.apiLimiter, s.handleAPIDeactivate))
 	s.mux.HandleFunc("GET /v1/pubkey", s.handleAPIPubkey)
+	s.mux.HandleFunc("GET /v1/revocations", s.limited(s.apiLimiter, s.handleAPIRevocations))
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	// Auth (login/setup rate limited; SameSite=Lax covers cross-site POSTs).
@@ -138,6 +139,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /licenses/{id}/offline-activate", s.requireAuth(s.requireCSRF(s.handleLicenseOfflineActivate)))
 	s.mux.HandleFunc("POST /licenses/{id}/devices/{deviceID}/deactivate", s.requireAuth(s.requireCSRF(s.handleDeviceDeactivate)))
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettings))
+	s.mux.HandleFunc("GET /settings/revocations", s.requireAuth(s.handleSettingsRevocationsDownload))
+	s.mux.HandleFunc("POST /settings/offline", s.requireAuth(s.requireCSRF(s.handleOfflineSettings)))
 	s.mux.HandleFunc("POST /settings/webhook", s.requireAuth(s.requireCSRF(s.handleWebhookSettings)))
 	s.mux.HandleFunc("POST /settings/password", s.requireAuth(s.requireCSRF(s.handleChangePassword)))
 

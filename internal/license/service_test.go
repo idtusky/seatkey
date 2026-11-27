@@ -249,9 +249,10 @@ func TestValidateAfterDeactivationFails(t *testing.T) {
 	}
 }
 
-func TestOfflineActivateProducesLongLivedVerifiableToken(t *testing.T) {
-	svc, _, lic := newTestService(t)
+func TestOfflineActivateProducesVerifiableTokenWithinConfiguredWindow(t *testing.T) {
+	svc, s, lic := newTestService(t)
 
+	// Default validity: one year, not the old 100-year horizon.
 	env, err := svc.OfflineActivate(lic.Key, "airgapped-device", "Airgapped Box")
 	if err != nil {
 		t.Fatalf("OfflineActivate: %v", err)
@@ -260,8 +261,37 @@ func TestOfflineActivateProducesLongLivedVerifiableToken(t *testing.T) {
 	if !tok.Offline {
 		t.Fatal("expected Offline=true on an offline activation token")
 	}
-	if !tok.ValidUntil.After(time.Now().AddDate(50, 0, 0)) {
-		t.Fatalf("offline token should be valid far into the future, got ValidUntil=%v", tok.ValidUntil)
+	if !tok.ValidUntil.After(time.Now().Add(360 * 24 * time.Hour)) {
+		t.Fatalf("offline token should default to ~1 year validity, got ValidUntil=%v", tok.ValidUntil)
+	}
+	if tok.ValidUntil.After(time.Now().Add(370 * 24 * time.Hour)) {
+		t.Fatalf("offline token must not exceed the configured 365 days, got ValidUntil=%v", tok.ValidUntil)
+	}
+
+	// The admin can lengthen the window; then a 50-year validity is possible.
+	if err := s.SetSetting("offline_token_days", "3650"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	env, err = svc.OfflineActivate(lic.Key, "airgapped-device", "Airgapped Box")
+	if err != nil {
+		t.Fatalf("OfflineActivate with configured window: %v", err)
+	}
+	tok = verifyToken(t, svc, env)
+	if !tok.ValidUntil.After(time.Now().Add(9 * 365 * 24 * time.Hour)) {
+		t.Fatalf("offline token should honor the configured 3650-day window, got ValidUntil=%v", tok.ValidUntil)
+	}
+
+	// A malformed setting falls back to the default.
+	if err := s.SetSetting("offline_token_days", "bananas"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	env, err = svc.OfflineActivate(lic.Key, "airgapped-device", "Airgapped Box")
+	if err != nil {
+		t.Fatalf("OfflineActivate with malformed setting: %v", err)
+	}
+	tok = verifyToken(t, svc, env)
+	if tok.ValidUntil.After(time.Now().Add(370 * 24 * time.Hour)) {
+		t.Fatalf("malformed setting must fall back to the 365-day default, got ValidUntil=%v", tok.ValidUntil)
 	}
 
 	// Simulate an air-gapped client: verify using only the public key, no store access.

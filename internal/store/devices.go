@@ -138,7 +138,9 @@ func (s *Store) DeactivateDevice(licenseID, deviceID string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// Freeing a seat must also kill the seat's old offline activations: the
+	// signed revocation list is how an air-gapped client learns about it.
+	return s.addRevocation(licenseID, deviceID, "seat_freed")
 }
 
 // ListDevices returns every device ever activated on licenseID, active or not.

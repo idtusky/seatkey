@@ -53,6 +53,7 @@ const (
 	maxRequestJSONLen   = 8 << 10
 	maxWebhookURLLen    = 2048
 	maxWebhookSecretLen = 512
+	maxOfflineDays      = 3650
 )
 
 var errInvalidWebhookURL = errors.New("webhook URL must be a valid http(s) URL")
@@ -312,13 +313,39 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.renderSettings(w, r, errMsg)
 }
 
+// handleSettingsRevocationsDownload offers the signed revocation list as a
+// file, for the admin to copy to air-gapped machines (the same way the
+// offline activation file is carried over).
+func (s *Server) handleSettingsRevocationsDownload(w http.ResponseWriter, r *http.Request) {
+	if err := s.writeRevocationList(w, true); err != nil {
+		s.serverError(w, err)
+	}
+}
+
+// handleOfflineSettings stores the offline activation validity in days.
+func (s *Server) handleOfflineSettings(w http.ResponseWriter, r *http.Request) {
+	days, err := strconv.Atoi(strings.TrimSpace(r.FormValue("offline_token_days")))
+	if err != nil || days < 1 || days > maxOfflineDays {
+		s.flashes.set("settings", "Offline validity must be a number of days between 1 and 3650")
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	}
+	if err := s.store.SetSetting("offline_token_days", strconv.Itoa(days)); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, errMsg string) {
 	webhookURL, _, _ := s.store.GetSetting("webhook_url")
 	webhookSecret, _, _ := s.store.GetSetting("webhook_secret")
+	offlineDays, _, _ := s.store.GetSetting("offline_token_days")
 	s.render(w, r, "settings", map[string]any{
 		"WebhookURL":    webhookURL,
 		"WebhookSecret": webhookSecret,
 		"PublicKey":     encodedPublicKey(s.licenses),
+		"OfflineDays":   offlineDays,
 		"Error":         errMsg,
 	})
 }

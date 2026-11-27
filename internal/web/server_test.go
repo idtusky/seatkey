@@ -520,3 +520,73 @@ func TestPasswordChangeInvalidatesSessions(t *testing.T) {
 		t.Fatalf("B still reached %s after the password change, want /login", resp.Request.URL.Path)
 	}
 }
+
+func TestRevocationsEndpointReflectsDashboardRevoke(t *testing.T) {
+	ts := newTestServer(t)
+	client := newAuthedClient(t, ts)
+	key := productAndLicense(t, ts, client, "1")
+
+	// Activate a device over the API, then free its seat from the dashboard.
+	resp, err := http.Post(ts.URL+"/v1/activate", "application/json", jsonBody(map[string]string{
+		"license_key": key, "device_id": "device-1",
+	}))
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	resp.Body.Close()
+
+	licenseID := licenseIDFromKey(t, ts, client, key)
+	token := dashboardCSRF(t, ts, client, "/licenses/"+licenseID)
+	resp, err = client.PostForm(ts.URL+"/licenses/"+licenseID+"/devices/device-1/deactivate", url.Values{"csrf_token": {token}})
+	if err != nil {
+		t.Fatalf("deactivate via dashboard: %v", err)
+	}
+	resp.Body.Close()
+
+	// The public endpoint now serves a signed list with the seat_freed entry.
+	revResp, err := http.Get(ts.URL + "/v1/revocations")
+	if err != nil {
+		t.Fatalf("GET /v1/revocations: %v", err)
+	}
+	defer revResp.Body.Close()
+	if revResp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", revResp.StatusCode)
+	}
+	var env skcrypto.Envelope
+	if err := json.NewDecoder(revResp.Body).Decode(&env); err != nil {
+		t.Fatalf("decode revocation envelope: %v", err)
+	}
+
+	pkResp, err := http.Get(ts.URL + "/v1/pubkey")
+	if err != nil {
+		t.Fatalf("pubkey: %v", err)
+	}
+	defer pkResp.Body.Close()
+	var pk struct {
+		PublicKey string `json:"public_key"`
+	}
+	if err := json.NewDecoder(pkResp.Body).Decode(&pk); err != nil {
+		t.Fatalf("decode pubkey: %v", err)
+	}
+	pub, err := skcrypto.DecodePublicKey(pk.PublicKey)
+	if err != nil {
+		t.Fatalf("DecodePublicKey: %v", err)
+	}
+
+	var list license.RevocationList
+	if err := skcrypto.Verify(pub, env, &list); err != nil {
+		t.Fatalf("Verify revocation list: %v", err)
+	}
+	if list.Type != license.RevocationListType {
+		t.Fatalf("type = %q, want %q", list.Type, license.RevocationListType)
+	}
+	found := false
+	for _, e := range list.Entries {
+		if e.LicenseKey == key && e.DeviceID == "device-1" && e.Reason == "seat_freed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("revocation list does not contain the freed device: %+v", list.Entries)
+	}
+}

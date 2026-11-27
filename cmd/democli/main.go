@@ -45,6 +45,8 @@ func main() {
 		err = cmdOfflineRequest(os.Args[2:])
 	case "offline-activate":
 		err = cmdOfflineActivate(home, os.Args[2:])
+	case "pull-revocations":
+		err = cmdPullRevocations(home, os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -67,9 +69,11 @@ Usage:
   democli run
   democli offline-request  --key KEY --device ID [--name NAME]
   democli offline-activate --file PATH --pubkey BASE64
+  democli pull-revocations --server URL
 
 State (cached license + device id) is stored under $SEATKEY_DEMO_HOME
-(default ~/.seatkey-demo).`)
+(default ~/.seatkey-demo). The revocation list lives next to it as
+revocations.json; run refuses to start when it revokes the cached license.`)
 }
 
 func fatalf(format string, args ...any) {
@@ -90,6 +94,9 @@ func stateDir() string {
 
 func licensePath(home string) string { return filepath.Join(home, "license.json") }
 func pubkeyPath(home string) string  { return filepath.Join(home, "pubkey.txt") }
+func revocationsPath(home string) string {
+	return filepath.Join(home, "revocations.json")
+}
 
 type cachedState struct {
 	Envelope crypto.Envelope `json:"envelope"`
@@ -122,6 +129,24 @@ func savePubkey(home, pub string) error {
 func loadPubkey(home string) (string, error) {
 	data, err := os.ReadFile(pubkeyPath(home))
 	return string(data), err
+}
+
+// loadRevocations reads the local signed revocation list, or returns a nil
+// envelope when there is none (nothing is revoked for this machine — the
+// lenient policy: a missing list never fails a run).
+func loadRevocations(home string) (*crypto.Envelope, error) {
+	data, err := os.ReadFile(revocationsPath(home))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var env crypto.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("corrupt revocation list %s: %w", revocationsPath(home), err)
+	}
+	return &env, nil
 }
 
 // --- server calls ---
@@ -307,6 +332,18 @@ func cmdRun(home string, args []string) error {
 	if err := crypto.Verify(pubKey, st.Envelope, &tok); err != nil {
 		return fmt.Errorf("license signature invalid, refusing to run: %w", err)
 	}
+
+	// Revocation check: the signed list travels with the machine (pulled over
+	// the network, or copied by hand for air-gapped installs). Verifying it
+	// requires no server round-trip.
+	revEnv, err := loadRevocations(home)
+	if err != nil {
+		return fmt.Errorf("failed to read the cached revocation list: %w", err)
+	}
+	if err := license.CheckRevocations(pubKey, revEnv, tok); err != nil {
+		return fmt.Errorf("refusing to run: %w", err)
+	}
+
 	if st.DeviceID != "" && tok.DeviceID != st.DeviceID {
 		return fmt.Errorf("license was issued for device %q, but the local cache belongs to device %q", tok.DeviceID, st.DeviceID)
 	}
@@ -422,4 +459,66 @@ func mustDecodePayload(env crypto.Envelope) []byte {
 		fatalf("corrupted cached license state: %v", err)
 	}
 	return data
+}
+
+// cmdPullRevocations fetches the server's signed revocation list, verifies
+// it (so a poisoned response never lands on disk), refuses to downgrade a
+// newer local list, and stores it next to the cached license. `run` consults
+// it on every start; on an air-gapped machine the admin copies the file in
+// instead.
+func cmdPullRevocations(home string, args []string) error {
+	fs := flag.NewFlagSet("pull-revocations", flag.ExitOnError)
+	server := fs.String("server", "http://localhost:8080", "seatkeyd base URL")
+	_ = fs.Parse(args)
+
+	pub, err := loadPubkey(home)
+	if err != nil {
+		return fmt.Errorf("no cached public key - run `democli activate` or `offline-activate` first: %w", err)
+	}
+	pubKey, err := crypto.DecodePublicKey(pub)
+	if err != nil {
+		return err
+	}
+
+	resp, err := http.Get(*server + "/v1/revocations")
+	if err != nil {
+		return fmt.Errorf("contact %s: %w", *server, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("server returned status %d", resp.StatusCode)
+	}
+	var env crypto.Envelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		return fmt.Errorf("decode revocation list: %w", err)
+	}
+
+	var list license.RevocationList
+	if err := crypto.Verify(pubKey, env, &list); err != nil {
+		return fmt.Errorf("revocation list signature invalid, not storing: %w", err)
+	}
+
+	// Rollback protection: never replace a newer local list with an older one.
+	if old, err := loadRevocations(home); err != nil {
+		return err
+	} else if old != nil {
+		var oldList license.RevocationList
+		if err := crypto.Verify(pubKey, *old, &oldList); err != nil {
+			return fmt.Errorf("local revocation list cannot be verified - fix it before pulling: %w", err)
+		}
+		if oldList.GeneratedAt.After(list.GeneratedAt) {
+			return fmt.Errorf("server sent an older revocation list than the local one (%s < %s); refusing to downgrade",
+				list.GeneratedAt.Format(time.RFC3339), oldList.GeneratedAt.Format(time.RFC3339))
+		}
+	}
+
+	data, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(revocationsPath(home), data, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("stored revocation list (generated %s)\n", list.GeneratedAt.Format(time.RFC3339))
+	return nil
 }
