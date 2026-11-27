@@ -154,9 +154,10 @@ discover:
 - **No tagged release yet.** Docker images and prebuilt binaries publish automatically once a
   version is tagged — see [Install](#install) and [Releases](https://github.com/Laaaaksh/seatkey/releases).
   Until then, building from source is the only way to run it.
-- **Rate limiting is best-effort.** The public API and login are throttled with an in-memory
-  per-client token bucket, which raises the bar but is not a WAF: put a reverse proxy or rate
-  limiter in front for serious deployments.
+- **Rate limiting and login lockout.** The public API and login are throttled with an in-memory
+  per-client token bucket; five failed passwords in a row lock that client out for 15 minutes,
+  correct password or not. Both live in memory per instance — put a reverse proxy or WAF in
+  front for serious deployments.
 - **Admin changes need the form's CSRF token.** Every state-changing dashboard form carries it;
   changing the admin password logs out every session on purpose.
 - **Offline activation tokens can't be revoked.** Once issued, a signed offline activation file

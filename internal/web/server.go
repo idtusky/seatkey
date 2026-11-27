@@ -33,6 +33,7 @@ type Server struct {
 	csrfSecret  string // persisted per-instance secret for CSRF token derivation
 	apiLimiter  *rateLimiter
 	authLimiter *rateLimiter
+	lockouts    *lockoutStore
 	flashes     *flashStore
 }
 
@@ -80,9 +81,11 @@ func NewServer(s *store.Store, licenses *license.Service, cfg Config) (*Server, 
 		trustProxy:   cfg.TrustProxy,
 		csrfSecret:   secret,
 		// The public API gets 60 requests per minute per client (2/s, burst
-		// 60); login/setup 5 attempts then one every 4 seconds (0.25/s).
+		// 60). Login/setup get a token bucket too (0.25/s, burst 5); lockouts
+		// add brute-force protection on top (see lockout.go).
 		apiLimiter:  newRateLimiter(2, 60),
 		authLimiter: newRateLimiter(0.25, 5),
+		lockouts:    newLockoutStore(),
 		flashes:     newFlashStore(),
 	}
 	srv.routes()

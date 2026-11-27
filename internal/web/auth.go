@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -177,15 +180,32 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ip := s.clientIP(r)
+	// A client inside its lockout window is refused up front: letting a
+	// correct password through would make the lockout pointless.
+	if s.lockouts.locked(ip, time.Now()) {
+		writeLockout(w)
+		return
+	}
+
 	hash, err := s.store.AdminPasswordHash()
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
 	if !checkPassword(hash, r.FormValue("password")) {
+		if s.lockouts.failed(ip, time.Now()) {
+			log.Printf("login lockout triggered for client %s", ip)
+			w.Header().Set("Retry-After", strconv.Itoa(int(lockoutDuration.Seconds())))
+			s.render(w, r, "login", map[string]any{
+				"Error": fmt.Sprintf("Too many failed attempts. This client is locked out for %s.", lockoutDuration),
+			})
+			return
+		}
 		s.render(w, r, "login", map[string]any{"Error": "Incorrect password"})
 		return
 	}
+	s.lockouts.succeeded(ip)
 	if err := s.startSession(w); err != nil {
 		s.serverError(w, err)
 		return
