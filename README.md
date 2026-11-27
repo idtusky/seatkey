@@ -8,11 +8,11 @@ Issue license keys, enforce per-license device limits, and support fully offline
 desktop apps and CLIs — as one static Go binary with an embedded database. No paid Enterprise
 tier gates SSO or audit logs behind a second purchase, because there isn't one.
 
-[![Star this repo](https://img.shields.io/github/stars/Laaaaksh/seatkey?style=for-the-badge&logo=github&label=star%20this%20repo&color=yellow)](https://github.com/Laaaaksh/seatkey/stargazers)
+[![Star this repo](https://img.shields.io/github/stars/idtusky/seatkey?style=for-the-badge&logo=github&label=star%20this%20repo&color=yellow)](https://github.com/idtusky/seatkey/stargazers)
 [![MIT alternative to Keygen](https://img.shields.io/badge/MIT_alternative_to-Keygen.sh-58a6ff?style=for-the-badge)](#why-seatkey)
 
-[![CI](https://github.com/Laaaaksh/seatkey/actions/workflows/ci.yml/badge.svg)](https://github.com/Laaaaksh/seatkey/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Laaaaksh/seatkey?color=green&display_name=tag)](https://github.com/Laaaaksh/seatkey/releases)
+[![CI](https://github.com/idtusky/seatkey/actions/workflows/ci.yml/badge.svg)](https://github.com/idtusky/seatkey/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/idtusky/seatkey?color=green&display_name=tag)](https://github.com/idtusky/seatkey/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-purple.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io%2Flaaaaksh%2Fseatkey-2496ED?logo=docker&logoColor=white)](#install)
@@ -79,18 +79,28 @@ stopping you from self-hosting your license server, this is the alternative.
 **From source** (works today, requires [Go 1.26+](https://go.dev/dl/)):
 
 ```bash
-go install github.com/Laaaaksh/seatkey/cmd/seatkeyd@latest
-go install github.com/Laaaaksh/seatkey/cmd/democli@latest   # optional: reference client, see Usage
+go install github.com/Laaaaksh/seatkey/cmd/seatkeyd@latest   # upstream module path; from this fork, build from source instead
+go install github.com/Laaaaksh/seatkey/cmd/democli@latest   # optional reference client (upstream module path; build from source in this fork)
 ```
 
 **Docker** and **prebuilt binaries** (available from the first tagged release — see
-[Releases](https://github.com/Laaaaksh/seatkey/releases) for whether one exists yet):
+[Releases](https://github.com/idtusky/seatkey/releases) for whether one exists yet):
 
 ```bash
-docker run -d --name seatkey -p 8080:8080 -v seatkey-data:/data ghcr.io/laaaaksh/seatkey:latest
+docker run -d --name seatkey -p 8080:8080 -v seatkey-data:/data ghcr.io/idtusky/seatkey:latest
 ```
 
-Or download a prebuilt binary from [GitHub Releases](https://github.com/Laaaaksh/seatkey/releases).
+Or download a prebuilt binary from [GitHub Releases](https://github.com/idtusky/seatkey/releases).
+
+## Fork maintenance
+
+`idtusky/seatkey` is a maintained fork of
+[`Laaaaksh/seatkey`](https://github.com/Laaaaksh/seatkey) (MIT). How to sync
+upstream updates with minimal conflicts, the branch model, and the pre-release
+checklist live in [docs/FORK-MAINTENANCE.md](docs/FORK-MAINTENANCE.md); so does
+the list of fork-specific hardening (transactional seat limits, login rate
+limiting and lockout, CSRF, signed revocation lists, configurable offline
+validity).
 
 ## Usage
 
@@ -161,7 +171,7 @@ Seatkey is young and deliberately narrow. Known gaps, stated plainly rather than
 discover:
 
 - **No tagged release yet.** Docker images and prebuilt binaries publish automatically once a
-  version is tagged — see [Install](#install) and [Releases](https://github.com/Laaaaksh/seatkey/releases).
+  version is tagged — see [Install](#install) and [Releases](https://github.com/idtusky/seatkey/releases).
   Until then, building from source is the only way to run it.
 - **Rate limiting and login lockout.** The public API and login are throttled with an in-memory
   per-client token bucket; five failed passwords in a row lock that client out for 15 minutes,
@@ -201,7 +211,7 @@ See [SECURITY.md](SECURITY.md) for supported versions and how to privately repor
 ## Star this repo
 
 If Seatkey saved you from either writing your own license server or paying for one, a star helps
-other people looking for the same thing find it: [⭐ star seatkey](https://github.com/Laaaaksh/seatkey/stargazers).
+other people looking for the same thing find it: [⭐ star seatkey](https://github.com/idtusky/seatkey/stargazers).
 
 ## License
 

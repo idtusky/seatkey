@@ -41,7 +41,7 @@ checksum:
 
 release:
   github:
-    owner: Laaaaksh
+    owner: idtusky
     name: seatkey
   draft: false
   prerelease: auto
