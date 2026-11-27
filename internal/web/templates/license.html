@@ -61,8 +61,9 @@
   <p class="muted">
     For a customer with no network access: they run
     <code>democli offline-request --key {{.License.Key}} --device &lt;id&gt;</code> and send you the
-    printed JSON. Paste it below to generate a signed activation file they can use forever
-    without contacting this server again.
+    printed JSON. Paste it below to generate a signed activation file. It verifies offline without
+    contacting this server again, for the configured validity window (default 365 days, set in
+    Settings) or until the license expires; revocations travel in the signed revocation list.
   </p>
   <form method="post" action="/licenses/{{.License.ID}}/offline-activate">
     <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
