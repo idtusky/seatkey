@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
-## [v0.2.0] - 2026-11-27
+## [0.2.0] - 2026-11-27
 
 First release of the idtusky fork. Everything up to the fork point, plus:
 
