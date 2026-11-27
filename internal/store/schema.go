@@ -50,4 +50,19 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 
 CREATE INDEX IF NOT EXISTS idx_devices_license_id ON devices(license_id);
+
+-- One row per revocable thing: a whole license (device_id '*') or one
+-- device. Row stays forever: revocation is irreversible, and clients decide
+-- whether an entry applies to a token by comparing revoked_at against the
+-- token's issued_at.
+CREATE TABLE IF NOT EXISTS revocations (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	license_key TEXT NOT NULL,
+	device_id   TEXT NOT NULL,
+	reason      TEXT NOT NULL,
+	revoked_at  DATETIME NOT NULL,
+	UNIQUE(license_key, device_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revocations_license_key ON revocations(license_key);
 `

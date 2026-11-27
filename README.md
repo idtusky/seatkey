@@ -38,8 +38,9 @@ lose access on its next check — driven end to end through the actual web UI an
 - Enforce that limit through a signed `/v1/activate` API an app calls at startup — a client caches
   the signed response and keeps working for a 7-day grace period with no further network call.
 - Support **offline activation** for air-gapped machines: a customer generates a request file, you
-  paste it into the dashboard, and the signed activation file it returns verifies forever with no
-  further contact with this server.
+  paste it into the dashboard, and the signed activation file it returns verifies offline for a
+  configurable window (default 365 days) or until the license's expiry. Revoking an offline
+  activation is done with the signed revocation list clients check (`GET /v1/revocations`).
 - Manage products, licenses, and per-device activations from a clean self-hosted web dashboard —
   issue, revoke, and free seats.
 - Fire an HMAC-signed webhook on every activation and deactivation, so you can wire up your own
@@ -111,6 +112,7 @@ democli activate --server http://localhost:8080 --key SEAT-XXXX-XXXX-XXXX-XXXX -
 democli run       # verifies the cached, signed license entirely offline
 democli validate   # re-checks with the server and refreshes the cached grace period
 democli deactivate # frees the seat
+democli pull-revocations # fetches the signed revocation list; run refuses revoked licenses
 ```
 
 For an air-gapped customer, the flow is entirely offline after one manual exchange:
@@ -124,8 +126,15 @@ democli offline-request --key SEAT-XXXX-XXXX-XXXX-XXXX --device my-machine-id > 
 
 # Back on the air-gapped machine, again no network required:
 democli offline-activate --file activation.json --pubkey <server-public-key-from-Settings>
-democli run       # works forever with no further contact with the server
+democli run       # works with no further contact with the server
 ```
+
+Offline activation files are valid for a configurable window (default 365 days, set in
+Settings → Offline activations), capped by the license's own expiry. Revoking one — freeing
+its seat, revoking the whole license, or an explicit admin action — publishes a signed
+revocation list (`GET /v1/revocations`, downloadable from Settings). `democli run` consults
+its local copy (fetched with `pull-revocations`, or placed next to the activation file on an
+a air-gapped machine) and refuses to start when the list revokes the cached license.
 
 The HTTP API `democli` calls against is documented by its own source
 (`cmd/democli/main.go`) and is intentionally small: `POST /v1/activate`, `POST /v1/validate`,
@@ -154,10 +163,17 @@ discover:
 - **No tagged release yet.** Docker images and prebuilt binaries publish automatically once a
   version is tagged — see [Install](#install) and [Releases](https://github.com/Laaaaksh/seatkey/releases).
   Until then, building from source is the only way to run it.
-- **Offline activation tokens can't be revoked.** Once issued, a signed offline activation file
-  verifies forever (or until the license's own expiry) — there's no server round-trip to check
-  against by design. See [SECURITY.md](SECURITY.md) for why this is inherent to the feature, not
-  a bug to be fixed.
+- **Rate limiting and login lockout.** The public API and login are throttled with an in-memory
+  per-client token bucket; five failed passwords in a row lock that client out for 15 minutes,
+  correct password or not. Both live in memory per instance — put a reverse proxy or WAF in
+  front for serious deployments.
+- **Admin changes need the form's CSRF token.** Every state-changing dashboard form carries it;
+  changing the admin password logs out every session on purpose.
+- **Offline activations are revocable through a signed revocation list.** A revoked offline
+  activation stops working when a revocation list newer than the activation reaches the machine
+  (online fetch or manual copy). This is policy, not cryptography: a machine never given a newer
+  list keeps running until the activation's window (default 365 days, configurable) or license
+  expiry. See [SECURITY.md](SECURITY.md).
 - **One admin login, no roles or SSO.** The dashboard has a single password, not per-user
   accounts or permission levels — fine for a solo vendor, a real gap if you want to give someone
   read-only access without handing over full control.
@@ -165,8 +181,8 @@ discover:
   single connection; Seatkey is meant to sit behind your own reverse proxy as one instance, not
   scale horizontally across many.
 - **No rate limiting on the public API.** `/v1/activate` and its siblings take no credential
-  beyond the license key itself and aren't throttled — put a reverse proxy or WAF in front if
-  that matters for your deployment.
+  beyond the license key itself and are throttled per client in-process (2/s, burst 60) — put a
+  reverse proxy or WAF in front if that matters for your deployment.
 - **Webhooks are fire-and-forget with one retry.** If your receiver is down for both attempts,
   the event is dropped — there's no durable queue or backoff schedule behind it.
 

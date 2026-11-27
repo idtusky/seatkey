@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Laaaaksh/seatkey/internal/license"
@@ -17,13 +19,21 @@ func (s *Server) handleProductsList(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, "products", map[string]any{"Products": products})
+	data := map[string]any{"Products": products}
+	if msg, ok := s.flashes.take("products"); ok {
+		data["Error"] = msg
+	}
+	s.render(w, r, "products", data)
 }
 
 func (s *Server) handleProductCreate(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("name")
+	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
 		http.Redirect(w, r, "/products", http.StatusSeeOther)
+		return
+	}
+	if len(name) > maxProductNameLen {
+		s.render(w, r, "products", map[string]any{"Error": "Product name is too long (max 100 characters)"})
 		return
 	}
 	p, err := s.store.CreateProduct(name)
@@ -34,6 +44,21 @@ func (s *Server) handleProductCreate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/products/"+p.ID, http.StatusSeeOther)
 }
 
+// Field length caps for admin input; the public API has its own in api.go.
+const (
+	maxProductNameLen   = 100
+	maxCustomerNameLen  = 200
+	maxEmailLen         = 254
+	maxSeats            = 10_000
+	maxRequestJSONLen   = 8 << 10
+	maxWebhookURLLen    = 2048
+	maxWebhookSecretLen = 512
+	maxOfflineDays      = 3650
+)
+
+var errInvalidWebhookURL = errors.New("webhook URL must be a valid http(s) URL")
+
+// licenseView is the dashboard's view of a license.
 type licenseView struct {
 	store.License
 	StatusText  string
@@ -87,10 +112,14 @@ func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
 		views = append(views, v)
 	}
 
-	s.render(w, "product", map[string]any{
+	data := map[string]any{
 		"Product":  product,
 		"Licenses": views,
-	})
+	}
+	if msg, ok := s.flashes.take("product:" + product.ID); ok {
+		data["Error"] = msg
+	}
+	s.render(w, r, "product", data)
 }
 
 func (s *Server) handleLicenseCreate(w http.ResponseWriter, r *http.Request) {
@@ -103,9 +132,27 @@ func (s *Server) handleLicenseCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	customerName := strings.TrimSpace(r.FormValue("customer_name"))
+	customerEmail := strings.TrimSpace(r.FormValue("customer_email"))
+	fail := func(msg string) {
+		s.flashes.set("product:"+productID, msg)
+		http.Redirect(w, r, "/products/"+productID, http.StatusSeeOther)
+	}
+	if customerName == "" {
+		fail("Customer name is required")
+		return
+	}
+	if len(customerName) > maxCustomerNameLen || len(customerEmail) > maxEmailLen {
+		fail("Customer name or email is too long")
+		return
+	}
+
 	maxDevices, err := strconv.Atoi(r.FormValue("max_devices"))
 	if err != nil || maxDevices < 1 {
 		maxDevices = 1
+	}
+	if maxDevices > maxSeats {
+		maxDevices = maxSeats
 	}
 
 	var expiresAt *time.Time
@@ -118,8 +165,8 @@ func (s *Server) handleLicenseCreate(w http.ResponseWriter, r *http.Request) {
 
 	l, err := s.store.CreateLicense(store.CreateLicenseParams{
 		ProductID:     productID,
-		CustomerName:  r.FormValue("customer_name"),
-		CustomerEmail: r.FormValue("customer_email"),
+		CustomerName:  customerName,
+		CustomerEmail: customerEmail,
 		MaxDevices:    maxDevices,
 		ExpiresAt:     expiresAt,
 	})
@@ -158,10 +205,13 @@ func (s *Server) handleLicenseDetail(w http.ResponseWriter, r *http.Request) {
 		"License": view,
 		"Devices": devices,
 	}
-	if raw := r.URL.Query().Get("offline_result"); raw != "" {
+	// The signed offline-activation envelope is passed through a flash, not
+	// a redirect's query string: no leaking into logs or history, no URL
+	// length limit (see flash.go).
+	if raw, ok := s.flashes.take("offline:" + id); ok {
 		data["OfflineResult"] = raw
 	}
-	s.render(w, "license", data)
+	s.render(w, r, "license", data)
 }
 
 func (s *Server) handleLicenseRevoke(w http.ResponseWriter, r *http.Request) {
@@ -208,12 +258,30 @@ func (s *Server) handleLicenseOfflineActivate(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	flash := func(msg string) {
+		s.flashes.set("offline:"+licenseID, msg)
+		http.Redirect(w, r, "/licenses/"+licenseID, http.StatusSeeOther)
+	}
+
+	raw := strings.TrimSpace(r.FormValue("request_json"))
+	if raw == "" || len(raw) > maxRequestJSONLen {
+		flash("invalid request file: pasted JSON is empty or too large")
+		return
+	}
 	var req struct {
 		DeviceID   string `json:"device_id"`
 		DeviceName string `json:"device_name"`
 	}
-	if err := json.Unmarshal([]byte(r.FormValue("request_json")), &req); err != nil || req.DeviceID == "" {
-		http.Redirect(w, r, "/licenses/"+licenseID+"?offline_result="+urlEscape("invalid request file: could not find a device_id field"), http.StatusSeeOther)
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		flash("invalid request file: not valid JSON")
+		return
+	}
+	if req.DeviceID == "" {
+		flash("invalid request file: could not find a device_id field")
+		return
+	}
+	if len(req.DeviceID) > maxDeviceIDLen || len(req.DeviceName) > maxDeviceNameLen {
+		flash("invalid request file: device_id or device_name is too long")
 		return
 	}
 
@@ -225,7 +293,7 @@ func (s *Server) handleLicenseOfflineActivate(w http.ResponseWriter, r *http.Req
 		} else if errors.Is(err, license.ErrLicenseStatus) {
 			msg = "license is not active"
 		}
-		http.Redirect(w, r, "/licenses/"+licenseID+"?offline_result="+urlEscape(msg), http.StatusSeeOther)
+		flash(msg)
 		return
 	}
 
@@ -234,30 +302,83 @@ func (s *Server) handleLicenseOfflineActivate(w http.ResponseWriter, r *http.Req
 		s.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/licenses/"+licenseID+"?offline_result="+urlEscape(string(out)), http.StatusSeeOther)
+	flash(string(out))
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	s.renderSettings(w, r, "")
+	errMsg := ""
+	if msg, ok := s.flashes.take("settings"); ok {
+		errMsg = msg
+	}
+	s.renderSettings(w, r, errMsg)
+}
+
+// handleSettingsRevocationsDownload offers the signed revocation list as a
+// file, for the admin to copy to air-gapped machines (the same way the
+// offline activation file is carried over).
+func (s *Server) handleSettingsRevocationsDownload(w http.ResponseWriter, r *http.Request) {
+	if err := s.writeRevocationList(w, true); err != nil {
+		s.serverError(w, err)
+	}
+}
+
+// handleOfflineSettings stores the offline activation validity in days.
+func (s *Server) handleOfflineSettings(w http.ResponseWriter, r *http.Request) {
+	days, err := strconv.Atoi(strings.TrimSpace(r.FormValue("offline_token_days")))
+	if err != nil || days < 1 || days > maxOfflineDays {
+		s.flashes.set("settings", "Offline validity must be a number of days between 1 and 3650")
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	}
+	if err := s.store.SetSetting("offline_token_days", strconv.Itoa(days)); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, errMsg string) {
 	webhookURL, _, _ := s.store.GetSetting("webhook_url")
 	webhookSecret, _, _ := s.store.GetSetting("webhook_secret")
-	s.render(w, "settings", map[string]any{
+	offlineDays, _, _ := s.store.GetSetting("offline_token_days")
+	s.render(w, r, "settings", map[string]any{
 		"WebhookURL":    webhookURL,
 		"WebhookSecret": webhookSecret,
 		"PublicKey":     encodedPublicKey(s.licenses),
+		"OfflineDays":   offlineDays,
 		"Error":         errMsg,
 	})
 }
 
 func (s *Server) handleWebhookSettings(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.SetSetting("webhook_url", r.FormValue("webhook_url")); err != nil {
+	fail := func(msg string) {
+		s.flashes.set("settings", msg)
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+	}
+
+	webhookURL := strings.TrimSpace(r.FormValue("webhook_url"))
+	if len(webhookURL) > maxWebhookURLLen {
+		fail("Webhook URL is too long")
+		return
+	}
+	if webhookURL != "" {
+		u, err := url.Parse(webhookURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			fail(errInvalidWebhookURL.Error())
+			return
+		}
+	}
+	webhookSecret := r.FormValue("webhook_secret")
+	if len(webhookSecret) > maxWebhookSecretLen {
+		fail("Webhook secret is too long")
+		return
+	}
+
+	if err := s.store.SetSetting("webhook_url", webhookURL); err != nil {
 		s.serverError(w, err)
 		return
 	}
-	if err := s.store.SetSetting("webhook_secret", r.FormValue("webhook_secret")); err != nil {
+	if err := s.store.SetSetting("webhook_secret", webhookSecret); err != nil {
 		s.serverError(w, err)
 		return
 	}

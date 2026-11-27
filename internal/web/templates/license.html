@@ -15,7 +15,8 @@
     <tr><th>Issued</th><td>{{.License.CreatedText}}</td></tr>
   </table>
   {{if ne .License.StatusText "revoked"}}
-  <form class="inline" method="post" action="/licenses/{{.License.ID}}/revoke" onsubmit="return confirm('Revoke this license key? This cannot be undone.')">
+  <form class="inline" method="post" action="/licenses/{{.License.ID}}/revoke" data-confirm="Revoke this license key? This cannot be undone.">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <p style="margin-top:1rem"><button class="danger" type="submit">Revoke license</button></p>
   </form>
   {{end}}
@@ -23,6 +24,10 @@
 
 <div class="card">
   <h2>Activated devices</h2>
+  <p class="muted">
+    Freeing a seat also revokes the device's existing offline activation (the revocation list the
+    client checks must reach it for that to take effect). The device can activate again online.
+  </p>
   {{if .Devices}}
   <table>
     <thead><tr><th>Device ID</th><th>Name</th><th>Activated</th><th>Last seen</th><th>Status</th><th></th></tr></thead>
@@ -37,6 +42,7 @@
         <td>
           {{if not .DeactivatedAt}}
           <form class="inline" method="post" action="/licenses/{{$.License.ID}}/devices/{{.DeviceID}}/deactivate">
+            <input type="hidden" name="csrf_token" value="{{$.CsrfToken}}">
             <button class="secondary" type="submit">Free seat</button>
           </form>
           {{end}}
@@ -55,10 +61,12 @@
   <p class="muted">
     For a customer with no network access: they run
     <code>democli offline-request --key {{.License.Key}} --device &lt;id&gt;</code> and send you the
-    printed JSON. Paste it below to generate a signed activation file they can use forever
-    without contacting this server again.
+    printed JSON. Paste it below to generate a signed activation file. It verifies offline without
+    contacting this server again, for the configured validity window (default 365 days, set in
+    Settings) or until the license expires; revocations travel in the signed revocation list.
   </p>
   <form method="post" action="/licenses/{{.License.ID}}/offline-activate">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <label for="request_json">Request JSON from the customer</label>
     <textarea id="request_json" name="request_json" rows="4" placeholder='{"device_id":"...","device_name":"..."}' required></textarea>
     <p style="margin-top:1rem"><button type="submit">Generate signed activation file</button></p>

@@ -133,7 +133,13 @@ func (s *Store) ListLicenses(productID string) ([]License, error) {
 
 // RevokeLicense marks a license revoked; it stays revoked once set.
 func (s *Store) RevokeLicense(id string) error {
-	res, err := s.db.Exec(`UPDATE licenses SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.Exec(`UPDATE licenses SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
 		time.Now().UTC(), id)
 	if err != nil {
 		return err
@@ -141,5 +147,11 @@ func (s *Store) RevokeLicense(id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+
+	// A whole-license revocation must also land in the signed revocation
+	// list, or every offline activation issued so far survives the revoke.
+	if err := s.addRevocationTx(tx, id, "*", "license_revoked"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

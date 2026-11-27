@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -117,6 +120,7 @@ func validatePassword(password string) error {
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	_ = s.store.PruneExpiredSessions()
 	hasAdmin, err := s.store.HasAdmin()
 	if err != nil {
 		s.serverError(w, err)
@@ -128,18 +132,18 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		s.render(w, "setup", map[string]any{})
+		s.render(w, r, "setup", map[string]any{})
 		return
 	}
 
 	password := r.FormValue("password")
 	confirm := r.FormValue("confirm")
 	if password != confirm {
-		s.render(w, "setup", map[string]any{"Error": "Passwords do not match"})
+		s.render(w, r, "setup", map[string]any{"Error": "Passwords do not match"})
 		return
 	}
 	if err := validatePassword(password); err != nil {
-		s.render(w, "setup", map[string]any{"Error": err.Error()})
+		s.render(w, r, "setup", map[string]any{"Error": err.Error()})
 		return
 	}
 
@@ -160,6 +164,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	_ = s.store.PruneExpiredSessions()
 	hasAdmin, err := s.store.HasAdmin()
 	if err != nil {
 		s.serverError(w, err)
@@ -171,7 +176,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		s.render(w, "login", map[string]any{})
+		s.render(w, r, "login", map[string]any{})
+		return
+	}
+
+	ip := s.clientIP(r)
+	// A client inside its lockout window is refused up front: letting a
+	// correct password through would make the lockout pointless.
+	if s.lockouts.locked(ip, time.Now()) {
+		writeLockout(w)
 		return
 	}
 
@@ -181,9 +194,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !checkPassword(hash, r.FormValue("password")) {
-		s.render(w, "login", map[string]any{"Error": "Incorrect password"})
+		if s.lockouts.failed(ip, time.Now()) {
+			log.Printf("login lockout triggered for client %s", ip)
+			w.Header().Set("Retry-After", strconv.Itoa(int(lockoutDuration.Seconds())))
+			s.render(w, r, "login", map[string]any{
+				"Error": fmt.Sprintf("Too many failed attempts. This client is locked out for %s.", lockoutDuration),
+			})
+			return
+		}
+		s.render(w, r, "login", map[string]any{"Error": "Incorrect password"})
 		return
 	}
+	s.lockouts.succeeded(ip)
 	if err := s.startSession(w); err != nil {
 		s.serverError(w, err)
 		return
@@ -229,5 +251,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+	// Every existing session was authenticated against the old password:
+	// invalidate them all so a stolen session can't outlive a rotation.
+	if err := s.store.DeleteAllSessions(); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	// The current request's session is gone too (requiredAuth authenticated
+	// this call before the change); send the browser back to the login page.
+	s.endSession(w, r)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

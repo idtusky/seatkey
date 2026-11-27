@@ -5,6 +5,7 @@
 <div class="card">
   <h2>Issue a new license key</h2>
   <form method="post" action="/products/{{.Product.ID}}/licenses">
+    <input type="hidden" name="csrf_token" value="{{.CsrfToken}}">
     <div class="row">
       <div>
         <label for="customer_name">Customer name</label>

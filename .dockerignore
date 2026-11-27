@@ -1,0 +1,12 @@
+.git
+.github
+bin
+dist
+docs/assets
+scripts
+Makefile
+CHANGELOG.md
+CLAUDE.md
+AGENTS.md
+*.db
+*.db-*
